@@ -27,10 +27,20 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).parent
-DATA_PATH = BASE_DIR / "data" / "pokemon_prices_2026-01-25.csv"
-REG_PATH = BASE_DIR / "models" / "pokemon_regression_model.pkl"
-CLF_PATH = BASE_DIR / "models" / "pokemon_classification_model.pkl"
-META_PATH = BASE_DIR / "models" / "model_metadata.pkl"
+
+
+def _find(folder: str, filename: str) -> Path:
+    """Use <folder>/<file> if it exists, otherwise look next to app.py."""
+    for candidate in (BASE_DIR / folder / filename, BASE_DIR / filename):
+        if candidate.exists():
+            return candidate
+    return BASE_DIR / folder / filename
+
+
+DATA_PATH = _find("data", "pokemon_prices_2026-01-25.csv")
+REG_PATH = _find("models", "pokemon_regression_model.pkl")
+CLF_PATH = _find("models", "pokemon_classification_model.pkl")
+META_PATH = _find("models", "model_metadata.pkl")
 
 CATEGORIES = ["Budget", "Mid-Range", "Premium"]
 CAT_COLORS = {

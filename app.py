@@ -1,13 +1,18 @@
 # =====================================================
-# POKEMON CARD PRICE PREDICTOR  -  Streamlit app
-# Uses: models/pokemon_regression_model.pkl      (USD price)
-#       models/pokemon_classification_model.pkl  (Budget / Mid-Range / Premium)
-#       models/model_metadata.pkl                (thresholds + feature lists)
-#       data/pokemon_prices_2026-01-25.csv       (market data)
+# POKÉPRICE LAB  -  Pokémon Card Price Predictor (Streamlit)
+#
+# Uses your EXISTING, already-trained files (nothing is retrained):
+#   models/pokemon_regression_model.pkl      -> price in USD
+#   models/pokemon_classification_model.pkl  -> Budget / Mid-Range / Premium
+#   models/model_metadata.pkl                -> thresholds + feature lists
+#   data/*.csv                               -> market data
+#
 # Run:  streamlit run app.py
 # =====================================================
+from __future__ import annotations
 
-from html import escape
+import glob
+import html as _html
 from pathlib import Path
 
 import altair as alt
@@ -20,583 +25,225 @@ import streamlit as st
 # PAGE CONFIG
 # -----------------------------------------------------
 st.set_page_config(
-    page_title="Pokémon Card Price Predictor",
+    page_title="PokéPrice Lab",
     page_icon="🎴",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 BASE_DIR = Path(__file__).parent
+REG_PATH = BASE_DIR / "models" / "pokemon_regression_model.pkl"
+CLF_PATH = BASE_DIR / "models" / "pokemon_classification_model.pkl"
+META_PATH = BASE_DIR / "models" / "model_metadata.pkl"
 
+TIERS = ["Budget", "Mid-Range", "Premium"]
+FEATURES = ["name", "variant", "rarity", "supertype", "subtypes", "set_name", "artist", "release_year"]
+CATEGORICAL = FEATURES[:-1]
 
-def _find(folder: str, filename: str) -> Path:
-    """Use <folder>/<file> if it exists, otherwise look next to app.py."""
-    for candidate in (BASE_DIR / folder / filename, BASE_DIR / filename):
-        if candidate.exists():
-            return candidate
-    return BASE_DIR / folder / filename
-
-
-DATA_PATH = _find("data", "pokemon_prices_2026-01-25.csv")
-REG_PATH = _find("models", "pokemon_regression_model.pkl")
-CLF_PATH = _find("models", "pokemon_classification_model.pkl")
-META_PATH = _find("models", "model_metadata.pkl")
-
-CATEGORIES = ["Budget", "Mid-Range", "Premium"]
-CAT_COLORS = {
-    "Budget": "#14B8A6",     # teal
-    "Mid-Range": "#F59E0B",  # amber
-    "Premium": "#A78BFA",    # violet
-}
-CAT_ICONS = {"Budget": "🟢", "Mid-Range": "🟠", "Premium": "🟣"}
-CAT_TEXT = {
-    "Budget": "Bulk-bin territory. Easy to find and cheap to collect.",
-    "Mid-Range": "A solid middle. Worth keeping safe in a sleeve.",
+# Palette: warm paper, thick ink outlines, Pokémon-ish primaries
+INK, PAPER, MUTED = "#14110F", "#FFF8E7", "#6B6258"
+YELLOW, BLUE, RED, MINT = "#FFD60A", "#2B59FF", "#EF233C", "#06D6A0"
+TIER_COLOR = {"Budget": MINT, "Mid-Range": YELLOW, "Premium": RED}
+TIER_TEXT = {"Budget": INK, "Mid-Range": INK, "Premium": "#FFFFFF"}
+TIER_ICON = {"Budget": "🌱", "Mid-Range": "⚡", "Premium": "🔥"}
+TIER_FLAVOR = {
+    "Budget": "Bulk-bin territory. Easy to find, cheap to collect.",
+    "Mid-Range": "A solid middle. Worth a sleeve and a spot in the binder.",
     "Premium": "A chase card. Collectors pay a real premium for this one.",
 }
 
-FEATURE_ORDER = [
-    "name", "variant", "rarity", "supertype",
-    "subtypes", "set_name", "artist", "release_year",
-]
-
 # -----------------------------------------------------
-# STYLING (CSS)
+# STYLING
+# (Only my own HTML blocks + a few stable widget hooks are styled; the form widgets keep
+#  Streamlit's native look and take their colours from .streamlit/config.toml.)
 # -----------------------------------------------------
-
 CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap');
 
-html, body, [class*="css"], .stApp {
-    font-family: 'Inter', sans-serif;
-}
-
-/* ---------- BLACK / CHARCOAL / TEAL THEME ---------- */
 .stApp {
-    background:
-        radial-gradient(900px 500px at 90% -10%, rgba(20,184,166,.13), transparent 60%),
-        radial-gradient(800px 500px at -10% 100%, rgba(56,189,248,.06), transparent 60%),
-        #080B0E;
-    color: #FFFFFF;
+    font-family: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    background-color: #FFF8E7;
+    background-image: radial-gradient(rgba(20,17,15,.11) 1.2px, transparent 1.2px);
+    background-size: 22px 22px;
 }
-
 header[data-testid="stHeader"] { background: transparent; }
-.block-container { padding-top: 3.2rem; padding-bottom: 2rem; max-width: 1240px; }
 #MainMenu, footer { visibility: hidden; }
+.block-container { max-width: 1180px; padding-top: 1.6rem; padding-bottom: 3rem; }
 
-/* ---------- SIDEBAR ---------- */
-section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #11191B 0%, #080D0F 100%);
-    border-right: 1px solid rgba(20,184,166,.18);
-}
-section[data-testid="stSidebar"] .block-container { padding-top: 2rem; }
+/* ---------- masthead ---------- */
+.mast { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.1rem; }
+.logo { display:flex; align-items:center; gap:.65rem; font-weight:800; font-size:1.45rem; letter-spacing:-.02em; color:#14110F; }
+.tagpill { font-family:'Space Mono',monospace; font-size:.76rem; font-weight:700; color:#14110F;
+           border:2px solid #14110F; border-radius:999px; padding:.28rem .85rem; background:#fff; }
 
-.side-title {
-    display:flex; align-items:center; gap:.55rem;
-    font-size:1.15rem; font-weight:700; color:#FFFFFF;
-    margin:.4rem 0 .7rem;
-}
-.side-row {
-    display:flex; justify-content:space-between; align-items:center;
-    padding:.52rem 0; border-bottom:1px dashed rgba(148,163,184,.18);
-    font-size:.9rem; color:#A7B4B8;
-}
-.side-row b { color:#FFFFFF; font-weight:600; }
-.side-text { color:#B0BEC2; font-size:.9rem; line-height:1.65; }
+/* ---------- hero ---------- */
+.hero { display:grid; grid-template-columns:1.55fr 1fr; gap:1rem; align-items:center; background:#FFD60A;
+        border:3px solid #14110F; border-radius:24px; box-shadow:8px 8px 0 #14110F; padding:2.2rem 2.4rem; margin-bottom:1.7rem; }
+.hero h1 { font-size:3.2rem; line-height:1.04; font-weight:800; letter-spacing:-.03em; margin:0 0 .9rem; padding:0; color:#14110F; }
+.hero h1 .hl { background:#14110F; color:#FFD60A; padding:0 .4rem; border-radius:9px; display:inline-block; transform:rotate(-1.5deg); }
+.hero p { font-size:1.08rem; line-height:1.6; max-width:540px; margin:0 0 1.1rem; color:#14110F; }
+.chip { display:inline-block; margin:0 .45rem .45rem 0; padding:.28rem .75rem; border:2px solid #14110F; border-radius:999px;
+        background:#fff; font-family:'Space Mono',monospace; font-size:.76rem; font-weight:700; color:#14110F; }
+.deck { position:relative; height:215px; }
+.deck .cd { position:absolute; width:132px; height:182px; border:3px solid #14110F; border-radius:14px; box-shadow:5px 5px 0 #14110F;
+            display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:#14110F; font-weight:800; line-height:1.25; }
+.deck .e { font-size:2.5rem; }
+.deck .t { font-size:.95rem; margin-top:.3rem; }
+.deck .p { font-family:'Space Mono',monospace; font-size:.74rem; font-weight:700; margin-top:.25rem; }
+.cd1 { left:2%;  top:20px; transform:rotate(-12deg); background:#06D6A0; }
+.cd2 { left:31%; top:4px;  transform:rotate(-1deg);  background:#fff; z-index:2; }
+.cd3 { left:60%; top:24px; transform:rotate(11deg);  background:#EF233C; color:#fff !important; }
 
-/* ---------- HERO ---------- */
-.hero {
-    position:relative; overflow:hidden; border-radius:26px; padding:2.6rem 3rem;
-    background:linear-gradient(120deg, #102C2B 0%, #087E78 52%, #14B8A6 100%);
-    box-shadow:0 25px 70px -25px rgba(20,184,166,.35);
-    margin-bottom:1.6rem;
-}
-.hero h1 {
-    margin:0 0 1rem; font-size:2.7rem; font-weight:800;
-    color:#FFFFFF; letter-spacing:-.02em;
-}
-.hero p {
-    margin:0 0 1.4rem; max-width:720px;
-    color:#F0FDFA; font-size:1.08rem; line-height:1.7;
-}
-.hero p b { color:#FFFFFF; }
-.hero .ball { position:absolute; right:7%; top:50%; transform:translateY(-50%); opacity:.55; }
+/* ---------- tabs (folder-tab look) ---------- */
+.stTabs [role="tablist"] { gap:.5rem; border-bottom:3px solid #14110F; }
+.stTabs [role="tab"] { border:3px solid #14110F; border-bottom:none; border-radius:14px 14px 0 0; background:#fff;
+                       padding:.6rem 1.2rem; margin-bottom:-3px; }
+.stTabs [role="tab"] p { font-weight:700; font-size:1rem; }
+.stTabs [role="tab"][aria-selected="true"] { background:#FFD60A; }
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display:none; }
 
-.pill {
-    display:inline-block; margin:0 .55rem .4rem 0; padding:.5rem 1.05rem;
-    border-radius:999px; background:rgba(0,0,0,.22);
-    border:1px solid rgba(255,255,255,.3);
-    color:#FFFFFF; font-size:.85rem; font-weight:600;
-    backdrop-filter:blur(6px);
-}
+/* ---------- form panel ---------- */
+.st-key-form_panel { background:#fff; border:3px solid #14110F; border-radius:20px; box-shadow:7px 7px 0 #14110F; padding:1.3rem 1.4rem 1.1rem; }
+[data-testid="stWidgetLabel"] p { font-weight:700; }
 
-/* ---------- TABS: FORCE WHITE TEXT + BLACK BACKGROUND ---------- */
+/* ---------- buttons ---------- */
+.stButton button, .stDownloadButton button { width:100%; background:#FFD60A; color:#14110F; font-weight:800;
+        border:3px solid #14110F; border-radius:12px; box-shadow:4px 4px 0 #14110F; padding:.55rem 1rem; transition:transform .08s, box-shadow .08s; }
+.stButton button:hover, .stDownloadButton button:hover { background:#FFE55C; color:#14110F; border-color:#14110F; transform:translate(2px,2px); box-shadow:2px 2px 0 #14110F; }
+.stButton button p, .stDownloadButton button p { font-weight:800; }
 
-div[data-testid="stTabs"] {
-    background-color: #000000 !important;
-}
+/* ---------- generic blocks ---------- */
+.box { background:#fff; border:3px solid #14110F; border-radius:18px; box-shadow:5px 5px 0 #14110F; padding:1.1rem 1.3rem 1.2rem; margin-bottom:1.2rem; }
+.box-h { display:flex; justify-content:space-between; align-items:baseline; gap:1rem; font-weight:800; font-size:1.08rem; margin-bottom:.8rem; color:#14110F; }
+.box-h small { font-family:'Space Mono',monospace; font-weight:400; font-size:.74rem; color:#6B6258; text-align:right; }
+.sec { font-weight:800; font-size:1.25rem; margin:1.5rem 0 .2rem; color:#14110F; }
+.sec-s { color:#6B6258; font-size:.9rem; margin-bottom:.4rem; }
+.note { margin-top:.9rem; padding:.55rem .8rem; border:2px dashed #14110F; border-radius:10px; font-size:.86rem; background:#FFF8E7; color:#14110F; }
 
-div[data-testid="stTabs"] [role="tablist"] {
-    background-color: #000000 !important;
-    border-bottom: 2px solid #14B8A6 !important;
-    gap: 1.4rem !important;
-}
+/* ---------- appraisal slip ---------- */
+.slip { border:3px solid #14110F; border-radius:20px; box-shadow:7px 7px 0 #14110F; overflow:hidden; background:#fff; margin-bottom:1.4rem; }
+.slip-top { display:flex; justify-content:space-between; align-items:center; padding:.6rem 1.2rem; background:#14110F; color:#FFF8E7;
+            font-family:'Space Mono',monospace; font-size:.74rem; letter-spacing:.14em; }
+.slip-body { padding:1.3rem 1.5rem 1.4rem; }
+.slip-name { font-size:1.65rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; color:#14110F; }
+.slip-sub { font-family:'Space Mono',monospace; font-size:.78rem; color:#6B6258; margin-top:.25rem; }
+.slip-row { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin:1rem 0 .7rem; flex-wrap:wrap; }
+.slip-price { font-size:3.6rem; font-weight:800; letter-spacing:-.04em; line-height:1; color:#14110F; }
+.stamp { border:3px solid #14110F; border-radius:12px; padding:.45rem 1rem; font-weight:800; font-size:1.35rem; transform:rotate(4deg);
+         box-shadow:3px 3px 0 #14110F; white-space:nowrap; }
+.slip-facts { display:flex; flex-wrap:wrap; gap:.45rem; margin-bottom:1rem; }
+.fact { border:2px solid #14110F; border-radius:8px; padding:.2rem .6rem; font-size:.82rem; font-weight:600; background:#fff; color:#14110F; }
+.slip-desc { font-size:.98rem; margin-bottom:1rem; color:#14110F; }
+.stack { display:flex; height:2.2rem; border:3px solid #14110F; border-radius:10px; overflow:hidden; }
+.stack span { display:flex; align-items:center; justify-content:center; font-weight:800; font-size:.85rem; border-right:3px solid #14110F; }
+.stack span:last-child { border-right:none; }
+.legend { display:flex; gap:1rem; flex-wrap:wrap; margin-top:.5rem; font-size:.8rem; color:#6B6258; }
+.legend i { display:inline-block; width:.8rem; height:.8rem; border:2px solid #14110F; border-radius:3px; margin-right:.35rem; vertical-align:-1px; }
 
-div[data-testid="stTabs"] button[role="tab"] {
-    background-color: #000000 !important;
-    color: #FFFFFF !important;
-    border: none !important;
-    opacity: 1 !important;
-}
+/* ---------- price ruler ---------- */
+.ruler { position:relative; height:34px; border:3px solid #14110F; border-radius:10px; margin:3rem 6px 0; }
+.zones { position:absolute; inset:0; overflow:hidden; border-radius:7px; }
+.zone { position:absolute; top:0; bottom:0; border-right:3px solid #14110F; }
+.band { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(45deg, rgba(20,17,15,.6) 0 4px, rgba(20,17,15,.15) 4px 8px); }
+.mk { position:absolute; top:-9px; bottom:-9px; width:5px; background:#14110F; transform:translateX(-50%); border-radius:3px; }
+.mk i { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); margin-bottom:5px; background:#14110F; color:#fff; font-style:normal;
+        font-family:'Space Mono',monospace; font-weight:700; font-size:.85rem; padding:.15rem .55rem; border-radius:7px; white-space:nowrap; }
+.ticks { position:relative; height:1.5rem; margin:8px 6px 0; }
+.ticks span { position:absolute; transform:translateX(-50%); font-family:'Space Mono',monospace; font-size:.72rem; color:#6B6258; }
 
-div[data-testid="stTabs"] button[role="tab"] *,
-div[data-testid="stTabs"] button[role="tab"] p,
-div[data-testid="stTabs"] button[role="tab"] span {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    opacity: 1 !important;
-}
+/* ---------- forest dots ---------- */
+.dots { display:grid; grid-template-columns:repeat(20, 1fr); gap:5px; }
+.dot { aspect-ratio:1/1; border:2px solid #14110F; border-radius:50%; }
 
-div[data-testid="stTabs"] button[role="tab"][aria-selected="true"],
-div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] * {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    background-color: #000000 !important;
-}
+/* ---------- comparable cards ---------- */
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:.8rem; }
+.mini { border:2px solid #14110F; border-radius:12px; padding:.75rem .85rem; background:#FFFDF6; }
+.mini .tg { display:inline-block; font-size:.68rem; font-weight:800; border:2px solid #14110F; border-radius:6px; padding:0 .45rem; margin-bottom:.4rem; }
+.mini b { display:block; font-size:1rem; color:#14110F; }
+.mini .s { display:block; font-size:.78rem; color:#6B6258; }
+.mini .pr { font-family:'Space Mono',monospace; font-weight:700; font-size:1.15rem; margin-top:.4rem; color:#14110F; }
+.mini .d { font-size:.76rem; color:#6B6258; }
 
-/* Active tab underline */
-div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-    background-color: #14B8A6 !important;
-    height: 3px !important;
-}
+/* ---------- KPIs, steps, leaderboard, facts ---------- */
+.kpi { border:3px solid #14110F; border-radius:16px; box-shadow:5px 5px 0 #14110F; padding:1rem 1.1rem; margin-bottom:.4rem; color:#14110F; }
+.kpi .l { font-family:'Space Mono',monospace; font-size:.7rem; letter-spacing:.12em; text-transform:uppercase; opacity:.75; }
+.kpi .v { font-size:2rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; }
+.kpi .s { font-size:.8rem; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.steps { display:grid; grid-template-columns:repeat(3,1fr); gap:1.1rem; margin-bottom:1.3rem; }
+.step { border:3px solid #14110F; border-radius:16px; padding:1rem 1.2rem; background:#fff; box-shadow:5px 5px 0 #14110F; color:#14110F; }
+.step .n { display:inline-flex; width:2rem; height:2rem; border-radius:50%; border:2px solid #14110F; background:#FFD60A;
+           align-items:center; justify-content:center; font-weight:800; margin-bottom:.5rem; }
+.step b { display:block; font-size:1.05rem; margin-bottom:.25rem; }
+.step span.t { font-size:.9rem; line-height:1.5; }
+.lb { display:flex; align-items:center; gap:.9rem; padding:.65rem 0; border-bottom:2px dashed rgba(20,17,15,.2); color:#14110F; }
+.lb:last-child { border-bottom:none; }
+.rk { width:2.1rem; height:2.1rem; flex:none; border:2px solid #14110F; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; background:#FFD60A; }
+.lb .n { flex:1; min-width:0; }
+.lb .n b { display:block; }
+.lb .n span { font-size:.8rem; color:#6B6258; }
+.lb .v { font-family:'Space Mono',monospace; font-weight:700; font-size:1.05rem; }
+.fr { display:flex; justify-content:space-between; gap:1rem; padding:.5rem 0; border-bottom:2px dashed rgba(20,17,15,.2); font-size:.92rem; color:#14110F; }
+.fr:last-child { border-bottom:none; }
+.fr span { color:#6B6258; }
+.fr b { text-align:right; }
+.foot { text-align:center; color:#6B6258; font-size:.82rem; margin-top:2.4rem; font-family:'Space Mono',monospace; }
 
-/* Keep the tab strip black */
-div[data-testid="stTabs"] [data-baseweb="tab-list"] {
-    background: #000000 !important;
+@media (max-width: 820px) {
+    .hero { grid-template-columns:1fr; padding:1.6rem 1.3rem; }
+    .hero h1 { font-size:2.3rem; }
+    .deck { display:none; }
+    .steps, .grid2 { grid-template-columns:1fr; }
+    .slip-price { font-size:2.8rem; }
 }
-
-/* ---------- PANELS / CARDS ---------- */
-div[data-testid="stVerticalBlockBorderWrapper"] {
-    border-radius:20px;
-}
-div[data-testid="stVerticalBlockBorderWrapper"]:has(> div > div[data-testid="stVerticalBlock"] .panel-title) {
-    background:rgba(18,27,29,.92);
-    border:1px solid rgba(20,184,166,.16);
-    padding:.6rem .9rem 1rem;
-}
-.panel-title {
-    display:flex; align-items:center; gap:.5rem;
-    font-size:1.08rem; font-weight:700;
-    color:#FFFFFF; margin:.3rem 0 .6rem;
-}
-.card {
-    background:rgba(18,27,29,.95);
-    border:1px solid rgba(20,184,166,.16);
-    border-radius:20px; padding:1.4rem 1.6rem; margin-bottom:1rem;
-}
-.kpi {
-    text-align:center; background:#121B1D;
-    border:1px solid rgba(20,184,166,.18);
-    border-radius:18px; padding:1.2rem .8rem;
-}
-.kpi .lab {
-    font-size:.72rem; letter-spacing:.16em; text-transform:uppercase;
-    color:#9CAEB1; font-weight:600;
-}
-.kpi .val {
-    font-size:2rem; font-weight:800; color:#FFFFFF;
-    margin-top:.35rem; letter-spacing:-.01em;
-}
-.kpi .sub { font-size:.78rem; color:#91A3A6; margin-top:.15rem; }
-.chart-title { font-size:1.05rem; font-weight:700; color:#FFFFFF; margin:1.2rem 0 .2rem; }
-
-/* ---------- RESULT CARD ---------- */
-.result {
-    text-align:center; border-radius:22px; padding:1.8rem 1.4rem;
-    margin-bottom:1rem; border:1px solid;
-}
-.result .emoji { font-size:2.6rem; }
-.result .lab {
-    letter-spacing:.28em; font-size:.8rem; font-weight:600;
-    color:#D1DCDD; margin:.5rem 0 .2rem; text-transform:uppercase;
-}
-.result .cat { font-size:3rem; font-weight:800; letter-spacing:-.02em; line-height:1.1; }
-.result .price { font-size:1.55rem; font-weight:700; color:#FFFFFF; margin:.55rem 0 .1rem; }
-.result .range { font-size:.85rem; color:#D1DCDD; opacity:.9; margin-bottom:.7rem; }
-.result .desc { color:#F1F5F5; font-size:.98rem; }
-
-/* ---------- PROBABILITY BARS ---------- */
-.prob-row {
-    display:flex; align-items:center; gap:1rem;
-    margin:.85rem 0; font-size:.95rem; color:#FFFFFF;
-}
-.prob-row .name { width:88px; }
-.prob-row .track {
-    flex:1; height:12px; border-radius:99px;
-    background:rgba(148,163,184,.16); overflow:hidden;
-}
-.prob-row .fill { height:100%; border-radius:99px; }
-.prob-row .pct { width:46px; text-align:right; font-weight:700; }
-
-/* ---------- DROPDOWNS ---------- */
-
-/* Closed dropdown fields */
-div[data-baseweb="select"] > div {
-    background-color:#000000 !important;
-    border:1px solid #14B8A6 !important;
-    border-radius:10px !important;
-}
-
-/* Selected value and placeholder */
-div[data-baseweb="select"] span,
-div[data-baseweb="select"] input,
-div[data-baseweb="select"] div,
-div[data-baseweb="select"] svg {
-    color:#FFFFFF !important;
-    fill:#FFFFFF !important;
-}
-
-/* Open dropdown menu */
-div[data-baseweb="popover"],
-div[data-baseweb="popover"] > div,
-ul[data-baseweb="menu"],
-div[role="listbox"],
-div[data-baseweb="select"] ul {
-    background-color:#000000 !important;
-    color:#FFFFFF !important;
-    border:1px solid #14B8A6 !important;
-}
-
-/* Every dropdown option */
-li[role="option"],
-div[role="option"],
-li[data-baseweb="option"],
-div[data-baseweb="menu"] li {
-    background-color:#000000 !important;
-    color:#FFFFFF !important;
-}
-
-/* Dropdown option text */
-li[role="option"] *,
-div[role="option"] *,
-li[data-baseweb="option"] *,
-div[data-baseweb="menu"] li * {
-    color:#FFFFFF !important;
-}
-
-/* Hovered option */
-li[role="option"]:hover,
-div[role="option"]:hover,
-li[data-baseweb="option"]:hover,
-div[data-baseweb="menu"] li:hover {
-    background-color:#123B38 !important;
-    color:#FFFFFF !important;
-}
-
-/* Selected option */
-li[aria-selected="true"],
-div[role="option"][aria-selected="true"],
-li[data-baseweb="option"][aria-selected="true"] {
-    background-color:#075E58 !important;
-    color:#FFFFFF !important;
-}
-
-/* Multiselect tags */
-span[data-baseweb="tag"] {
-    background-color:#075E58 !important;
-    color:#FFFFFF !important;
-}
-span[data-baseweb="tag"] * { color:#FFFFFF !important; }
-
-/* Input boxes */
-div[data-baseweb="input"] > div,
-.stNumberInput input,
-.stTextInput input {
-    background:#000000 !important;
-    color:#FFFFFF !important;
-    border-radius:10px !important;
-    border:1px solid rgba(20,184,166,.45) !important;
-}
-.stTextInput input::placeholder { color:#AAB8BA !important; }
-
-/* Labels */
-label, .stSlider label, .stSelectbox label, .stMultiSelect label {
-    color:#FFFFFF !important;
-    font-weight:600 !important;
-}
-
-/* Slider */
-.stSlider [data-baseweb="slider"] div[role="slider"] {
-    background:#14B8A6 !important;
-    box-shadow:none;
-}
-.stSlider [data-baseweb="slider"] div[data-testid="stTickBar"] {
-    background:#14B8A6 !important;
-}
-
-/* ---------- BUTTONS ---------- */
-.stButton > button {
-    width:100%; border-radius:12px; padding:.7rem 1rem;
-    font-weight:600; background:#142123; color:#FFFFFF;
-    border:1px solid rgba(20,184,166,.4);
-    transition:all .2s ease;
-}
-.stButton > button:hover {
-    border-color:#14B8A6; color:#FFFFFF;
-    background:#173B38; transform:translateY(-1px);
-}
-.stButton > button[kind="primary"] {
-    background:linear-gradient(120deg,#087E78,#14B8A6);
-    border:none; color:#FFFFFF; font-size:1rem;
-    box-shadow:0 12px 30px -12px rgba(20,184,166,.65);
-}
-.stButton > button[kind="primary"]:hover { filter:brightness(1.12); }
-
-/* ---------- DATAFRAMES / EXPANDER ---------- */
-div[data-testid="stDataFrame"] {
-    border:1px solid rgba(20,184,166,.2);
-    border-radius:14px; overflow:hidden;
-}
-div[data-testid="stExpander"] {
-    background:#121B1D;
-    border:1px solid rgba(20,184,166,.2);
-    border-radius:14px;
-}
-div[data-testid="stExpander"] summary,
-div[data-testid="stExpander"] summary * {
-    color:#FFFFFF !important;
-}
-
-/* ---------- GENERAL TEXT / FOOTER ---------- */
-.stMarkdown, .stMarkdown p, .stMarkdown li {
-    color:#E8F0F0;
-}
-.footer { text-align:center; color:#8FA3A5; font-size:.82rem; margin-top:2.2rem; }
-.muted { color:#AAB8BA; font-size:.9rem; }
-/* FORCE TAB LABELS TO WHITE — INCLUDING INACTIVE TABS */
-div[data-testid="stTabs"] [role="tab"],
-div[data-testid="stTabs"] [role="tab"] *,
-div[data-testid="stTabs"] [role="tab"] p,
-div[data-testid="stTabs"] [role="tab"] span {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    opacity: 1 !important;
-    background-color: transparent !important;
-}
-
-/* BLACK TAB STRIP */
-div[data-testid="stTabs"] [role="tablist"] {
-    background-color: #000000 !important;
-}
-
-/* BLACK TAB BUTTONS */
-div[data-testid="stTabs"] [role="tab"] {
-    background-color: #000000 !important;
-}
-
-/* TEAL ACTIVE UNDERLINE */
-div[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-    background-color: #14B8A6 !important;
-    height: 3px !important;
-}
-/* ---------- ALL DROPDOWN FIELDS: BLACK BACKGROUND ---------- */
-
-/* Main dropdown boxes */
-.stApp div[data-baseweb="select"] > div {
-    background-color: #000000 !important;
-    background: #000000 !important;
-    border: 1px solid #14B8A6 !important;
-    border-radius: 10px !important;
-}
-
-/* Dropdown text */
-.stApp div[data-baseweb="select"] *,
-.stApp div[data-baseweb="select"] input {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-}
-
-/* Dropdown arrows */
-.stApp div[data-baseweb="select"] svg {
-    fill: #FFFFFF !important;
-    color: #FFFFFF !important;
-}
-
-/* Placeholder text */
-.stApp div[data-baseweb="select"] input::placeholder {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-}
-
-/* Open dropdown menu */
-.stApp div[data-baseweb="popover"],
-.stApp div[data-baseweb="popover"] ul {
-    background-color: #000000 !important;
-    color: #FFFFFF !important;
-}
-
-/* Dropdown options */
-.stApp li[role="option"] {
-    background-color: #000000 !important;
-    color: #FFFFFF !important;
-}
-
-/* Hover option */
-.stApp li[role="option"]:hover {
-    background-color: #123B38 !important;
-    color: #FFFFFF !important;
-}
-
-/* Selected multiselect tags */
-.stApp span[data-baseweb="tag"] {
-    background-color: #075E58 !important;
-    color: #FFFFFF !important;
-}
-
-/* =====================================================
-   FIX: NEWER STREAMLIT VERSIONS BUILD SELECTBOX / MULTISELECT
-   WITH REACT ARIA (NO data-baseweb ATTRIBUTES), SO THE RULES
-   ABOVE DO NOT REACH THEM. THESE RULES DO. (BLACK FIELDS)
-   ===================================================== */
-
-/* The visible field box of every selectbox and multiselect */
-.stApp [data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"],
-.stApp [data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"] {
-    background: #000000 !important;
-    background-color: #000000 !important;
-    border: 1px solid #14B8A6 !important;
-    border-radius: 10px !important;
-    color: #FFFFFF !important;
-}
-
-/* Teal glow instead of the default red focus ring */
-.stApp [data-testid="stSelectbox"] .react-aria-ComboBox > [role="group"]:focus-within,
-.stApp [data-testid="stMultiSelect"] .react-aria-ComboBox > [role="group"]:focus-within {
-    border-color: #14B8A6 !important;
-    box-shadow: 0 0 0 1px #14B8A6 !important;
-}
-
-/* Typed / selected value, placeholder and arrow */
-.stApp [data-testid="stSelectbox"] input,
-.stApp [data-testid="stMultiSelect"] input {
-    background: transparent !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    caret-color: #FFFFFF !important;
-}
-.stApp [data-testid="stSelectbox"] input::placeholder,
-.stApp [data-testid="stMultiSelect"] input::placeholder {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    opacity: .85 !important;
-}
-.stApp [data-testid="stSelectbox"] button,
-.stApp [data-testid="stMultiSelect"] button,
-.stApp [data-testid="stSelectbox"] svg,
-.stApp [data-testid="stMultiSelect"] svg {
-    background: transparent !important;
-    color: #FFFFFF !important;
-    fill: #FFFFFF !important;
-}
-
-/* Open menus (selectbox and multiselect) */
-.stApp [data-testid$="VirtualDropdown"],
-[data-testid$="VirtualDropdown"],
-[data-testid$="VirtualDropdown"] [role="listbox"] {
-    background: #000000 !important;
-    background-color: #000000 !important;
-    color: #FFFFFF !important;
-    border-radius: 10px !important;
-}
-[data-testid$="VirtualDropdown"] [role="option"],
-[data-testid$="VirtualDropdown"] [role="option"] * {
-    background-color: #000000 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-}
-[data-testid$="VirtualDropdown"] [role="option"]:hover,
-[data-testid$="VirtualDropdown"] [role="option"][data-focused="true"],
-[data-testid$="VirtualDropdown"] [role="option"][data-hovered="true"] {
-    background-color: #123B38 !important;
-}
-[data-testid$="VirtualDropdown"] [role="option"][aria-selected="true"] {
-    background-color: #075E58 !important;
-}
-
-/* Selected multiselect chips (new markup) */
-.stApp [data-testid="stMultiSelect"] [data-tag] {
-    background-color: #075E58 !important;
-    border-radius: 8px !important;
-}
-.stApp [data-testid="stMultiSelect"] [data-tag],
-.stApp [data-testid="stMultiSelect"] [data-tag] * {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-}
-.stApp [data-testid="stMultiSelect"] [data-tag] button { background: transparent !important; }
-
-/* Slider min / max labels readable on black */
-.stApp [data-testid="stSliderTickBar"],
-.stApp [data-testid="stSliderTickBar"] * {
-    color: #AAB8BA !important;
-}
-
-/* Text box root (search field) */
-.stApp [data-testid="stTextInputRootElement"] {
-    background: #000000 !important;
-    border: 1px solid rgba(20,184,166,.45) !important;
-    border-radius: 10px !important;
-}
-
 </style>
 """
-
 st.markdown(CSS, unsafe_allow_html=True)
 
 
 # -----------------------------------------------------
-# THEME FALLBACKS (green sliders + black data tables)
-# The proper fix is the .streamlit/config.toml file shipped next to this app.
-# If that file is missing, the rules below keep the sliders green and the
-# canvas-drawn data tables black anyway.
+# SMALL HELPERS
 # -----------------------------------------------------
-def _theme_option(name):
+def html(s: str) -> None:
+    """Render an HTML snippet. Indentation is collapsed (so markdown never turns it into a code
+    block) and '$' is escaped (so markdown never treats prices as LaTeX)."""
+    flat = " ".join(line.strip() for line in s.splitlines()).replace("$", "&#36;")
+    st.markdown(flat, unsafe_allow_html=True)
+
+
+def esc(x) -> str:
+    return _html.escape(str(x))
+
+
+def money(x: float) -> str:
+    return f"${x:,.2f}"
+
+
+def classify_price(price: float, low: float, high: float) -> str:
+    """Same rule as main.py."""
+    if price <= low:
+        return "Budget"
+    if price <= high:
+        return "Mid-Range"
+    return "Premium"
+
+
+def box(title: str, body: str, sub: str = "") -> str:
+    return f'<div class="box"><div class="box-h"><span>{title}</span><small>{sub}</small></div>{body}</div>'
+
+
+def panel(key: str):
+    """A keyed container (lets CSS target it). Falls back to a plain bordered one on old Streamlit."""
     try:
-        return st.get_option(name)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _browser_theme():
-    try:
-        return st.context.theme.type  # "light" / "dark" when no theme is forced
-    except Exception:  # noqa: BLE001
-        return None
-
-
-_fallback_css = ""
-if str(_theme_option("theme.primaryColor") or "").upper() != "#14B8A6":
-    # Shift Streamlit's default red slider track / handle / value to teal
-    _fallback_css += (
-        '.stApp [data-testid="stSlider"] [role="group"] > div > '
-        'div:not([data-testid="stSliderTickBar"]) '
-        '{ filter: hue-rotate(184deg) saturate(1.3) brightness(1.45); }'
-    )
-if _theme_option("theme.base") != "dark" and _browser_theme() == "light":
-    # Light system theme and no dark theme file: flip tables to black
-    _fallback_css += (
-        '.stApp [data-testid="stDataFrame"] '
-        '{ filter: invert(1) hue-rotate(180deg); }'
-    )
-if _fallback_css:
-    st.markdown(f"<style>{_fallback_css}</style>", unsafe_allow_html=True)
+        return st.container(key=key)
+    except TypeError:
+        return st.container(border=True)
 
 
 # -----------------------------------------------------
 # LOADERS (cached)
 # -----------------------------------------------------
-@st.cache_resource(show_spinner="Loading models...")
+@st.cache_resource(show_spinner="Loading your trained models…")
 def load_models():
     reg = joblib.load(REG_PATH)
     clf = joblib.load(CLF_PATH)
@@ -604,21 +251,22 @@ def load_models():
     return reg, clf, meta
 
 
-@st.cache_data(show_spinner="Loading dataset...")
+@st.cache_data(show_spinner="Loading the card dataset…")
 def load_data(low: float, high: float) -> pd.DataFrame:
-    # Same cleaning steps as main.py
-    df = pd.read_csv(DATA_PATH).drop_duplicates()
+    files = sorted(glob.glob(str(BASE_DIR / "data" / "*.csv")))
+    if not files:
+        raise FileNotFoundError("No .csv file found in the data/ folder")
+    df = pd.read_csv(files[-1]).drop_duplicates()  # same cleaning steps as main.py
     df["market_price"] = pd.to_numeric(df["market_price"], errors="coerce")
     df = df.dropna(subset=["market_price"])
     df = df[df["market_price"] > 0].copy()
     df["release_date"] = pd.to_datetime(df["release_date"], errors="coerce")
     df["release_year"] = df["release_date"].dt.year
+    df["release_year"] = df["release_year"].fillna(df["release_year"].median()).astype(int)
     df = df.dropna(subset=["card_id"])
-    df["price_category"] = np.select(
-        [df["market_price"] <= low, df["market_price"] <= high],
-        ["Budget", "Mid-Range"],
-        default="Premium",
-    )
+    for col in ("subtypes", "artist"):  # models impute missing values as "Unknown"
+        df[col] = df[col].fillna("Unknown")
+    df["price_category"] = df["market_price"].apply(lambda p: classify_price(p, low, high))
     return df.reset_index(drop=True)
 
 
@@ -626,45 +274,50 @@ try:
     reg_model, clf_model, meta = load_models()
 except Exception as exc:  # noqa: BLE001
     st.error(f"Could not load the model files: {exc}")
-    st.info("Make sure the `models/` folder sits next to app.py and that scikit-learn "
-            "is the same version you used to train the models.")
+    st.info("Check that the `models/` folder sits next to app.py, and that scikit-learn is the same "
+            "version you used to train the models.")
     st.stop()
 
 LOW, HIGH = float(meta["low_threshold"]), float(meta["high_threshold"])
-df = load_data(LOW, HIGH)
+try:
+    df = load_data(LOW, HIGH)
+except Exception as exc:  # noqa: BLE001
+    st.error(f"Could not load the dataset: {exc}")
+    st.info("Check that the `data/` folder (with the CSV) sits next to app.py.")
+    st.stop()
 
-N_TREES = getattr(reg_model.named_steps["model"], "n_estimators", 0)
-N_ENCODED = len(clf_model.named_steps["preprocessing"].get_feature_names_out())
+N_TREES = int(getattr(reg_model.named_steps["model"], "n_estimators", 0))
+try:
+    N_ENCODED = len(clf_model.named_steps["preprocessing"].get_feature_names_out())
+except Exception:  # noqa: BLE001
+    N_ENCODED = 0
 MIN_YEAR, MAX_YEAR = int(df["release_year"].min()), int(df["release_year"].max())
 
-# -----------------------------------------------------
-# OPTION LISTS FOR THE FORM
-# -----------------------------------------------------
-NAMES = sorted(df["name"].dropna().unique().tolist())
-VARIANTS = sorted(df["variant"].dropna().unique().tolist())
-RARITIES = sorted(df["rarity"].dropna().unique().tolist())
-SUPERTYPES = sorted(df["supertype"].dropna().unique().tolist())
-SUBTYPES = ["Unknown"] + sorted(df["subtypes"].dropna().unique().tolist())
-SETS = sorted(df["set_name"].dropna().unique().tolist())
-ARTISTS = ["Unknown"] + sorted(df["artist"].dropna().unique().tolist())
+
+def opts(col: str) -> list[str]:
+    return sorted(df[col].dropna().astype(str).unique().tolist(), key=str.lower)
+
+
+NAMES, VARIANTS, RARITIES = opts("name"), opts("variant"), opts("rarity")
+SUPERTYPES, SUBTYPES, SETS, ARTISTS = opts("supertype"), opts("subtypes"), opts("set_name"), opts("artist")
 
 
 # -----------------------------------------------------
-# SESSION STATE + CALLBACKS
+# FORM STATE + CALLBACKS
 # -----------------------------------------------------
 def fill_from_row(row: pd.Series) -> None:
-    st.session_state["f_name"] = row["name"]
-    st.session_state["f_variant"] = row["variant"]
-    st.session_state["f_rarity"] = row["rarity"]
-    st.session_state["f_supertype"] = row["supertype"]
-    st.session_state["f_subtypes"] = row["subtypes"] if pd.notna(row["subtypes"]) else "Unknown"
-    st.session_state["f_set"] = row["set_name"]
-    st.session_state["f_artist"] = row["artist"] if pd.notna(row["artist"]) else "Unknown"
+    st.session_state["f_name"] = str(row["name"])
+    st.session_state["f_set"] = str(row["set_name"])
     st.session_state["f_year"] = int(row["release_year"])
+    st.session_state["f_rarity"] = str(row["rarity"])
+    st.session_state["f_variant"] = str(row["variant"])
+    st.session_state["f_supertype"] = str(row["supertype"])
+    st.session_state["f_subtypes"] = str(row["subtypes"])
+    st.session_state["f_artist"] = str(row["artist"])
 
 
 def on_name_change() -> None:
-    """When a card name is picked, pre-fill the rest from its latest printing."""
+    """Picking a card name pre-fills everything else from its latest printing."""
     rows = df[df["name"] == st.session_state["f_name"]]
     if not rows.empty:
         fill_from_row(rows.sort_values("release_date").iloc[-1])
@@ -678,7 +331,6 @@ def on_set_change() -> None:
 
 def load_random_card() -> None:
     fill_from_row(df.sample(1).iloc[0])
-    st.session_state.pop("result", None)
 
 
 if "f_name" not in st.session_state:
@@ -687,375 +339,490 @@ if "f_name" not in st.session_state:
 
 
 # -----------------------------------------------------
-# PREDICTION
+# PREDICTION  (uses the saved models as-is)
 # -----------------------------------------------------
-def _tree_outputs(pipe, X):
-    """Run every tree of the forest separately (used for votes / price range)."""
-    pre, forest = pipe.named_steps["preprocessing"], pipe.named_steps["model"]
-    Xt = pre.transform(X)
-    if hasattr(Xt, "tocsr"):
-        Xt = Xt.tocsr()
-    Xt = Xt.astype(np.float32)
-    return Xt, np.array([t.predict(Xt)[0] for t in forest.estimators_])
+def _dense(Xt):
+    if hasattr(Xt, "toarray"):
+        Xt = Xt.toarray()
+    return np.asarray(Xt, dtype=np.float32)
 
 
-def run_prediction(card: dict) -> dict:
-    X = pd.DataFrame([card])[FEATURE_ORDER]
+@st.cache_data(show_spinner=False, max_entries=256)
+def run_prediction(card_values: tuple, _reg, _clf) -> dict:
+    X = pd.DataFrame([dict(zip(FEATURES, card_values))])[FEATURES]
 
-    # Price (regression, trained on log1p(price))
-    price = float(max(np.expm1(reg_model.predict(X)[0]), 0))
-    low_p = high_p = None
+    # 1) price (regression model was trained on log1p(price))
+    price = float(max(np.expm1(_reg.predict(X)[0]), 0))
+    low_p, high_p = price, price
     try:
-        _, tree_log = _tree_outputs(reg_model, X)
-        tree_price = np.expm1(tree_log)
-        low_p, high_p = np.percentile(tree_price, [10, 90])
+        Xr = _dense(_reg.named_steps["preprocessing"].transform(X))
+        tree_price = np.maximum(np.expm1([t.predict(Xr)[0] for t in _reg.named_steps["model"].estimators_]), 0)
+        low_p, high_p = (float(v) for v in np.percentile(tree_price, [10, 90]))
     except Exception:  # noqa: BLE001
         pass
 
-    # Category (classification)
-    proba = clf_model.predict_proba(X)[0]
-    classes = list(clf_model.classes_)
-    probs = {c: float(p) for c, p in zip(classes, proba)}
+    # 2) tier (classification model)
+    proba = _clf.predict_proba(X)[0]
+    classes = [str(c) for c in _clf.classes_]
+    probs = {c: float(proba[classes.index(c)]) if c in classes else 0.0 for c in TIERS}
     category = max(probs, key=probs.get)
 
-    votes = None
+    # 3) how every single tree voted
+    votes: list[str] = []
     try:
-        Xt, tree_cls = _tree_outputs(clf_model, X)
-        winner_idx = classes.index(category)
-        votes = int((tree_cls == winner_idx).sum())
+        forest = _clf.named_steps["model"]
+        Xc = _dense(_clf.named_steps["preprocessing"].transform(X))
+        for tree in forest.estimators_:
+            votes.append(str(forest.classes_[int(np.argmax(tree.predict_proba(Xc)[0]))]))
     except Exception:  # noqa: BLE001
         pass
 
-    # Processed (non-zero) features
+    # 4) non-zero encoded features
     try:
-        pre = clf_model.named_steps["preprocessing"]
-        Xp = pre.transform(X)
-        Xp = Xp.toarray()[0] if hasattr(Xp, "toarray") else np.asarray(Xp)[0]
+        pre = _clf.named_steps["preprocessing"]
+        vec = _dense(pre.transform(X))[0]
         names = pre.get_feature_names_out()
-        nz = pd.DataFrame({"feature": names, "value": Xp})
+        nz = pd.DataFrame({"feature": [str(n) for n in names], "value": vec})
         nz = nz[nz["value"] != 0].reset_index(drop=True)
     except Exception:  # noqa: BLE001
         nz = pd.DataFrame(columns=["feature", "value"])
 
-    # Similar cards from the dataset
-    cand = df[(df["name"] == card["name"]) |
-              ((df["rarity"] == card["rarity"]) & (df["variant"] == card["variant"]))].copy()
-    cand["_name"] = (cand["name"] == card["name"]).astype(int)
-    cand["_var"] = (cand["variant"] == card["variant"]).astype(int)
-    cand["_set"] = (cand["set_name"] == card["set_name"]).astype(int)
-    cand["_dist"] = (np.log1p(cand["market_price"]) - np.log1p(price)).abs()
-    similar = (cand.sort_values(["_name", "_var", "_set", "_dist"],
-                                ascending=[False, False, False, True])
-               .head(5)[["name", "set_name", "variant", "rarity", "market_price", "price_category"]])
+    return dict(price=price, low=low_p, high=high_p, category=category, probs=probs, votes=votes, features=nz)
 
-    return dict(card=card, price=price, low=low_p, high=high_p, category=category,
-                probs=probs, votes=votes, features=nz, similar=similar)
+
+def similar_cards(card: dict, n: int = 4) -> pd.DataFrame:
+    """Closest real listings: shared attributes score points, year distance costs a little."""
+    weights = {"name": 3.0, "set_name": 2.0, "rarity": 1.5, "variant": 1.5, "subtypes": 1.0, "supertype": 1.0, "artist": 0.5}
+    score = pd.Series(0.0, index=df.index)
+    for col, w in weights.items():
+        score += (df[col] == card[col]).astype(float) * w
+    score -= (df["release_year"] - card["release_year"]).abs() * 0.1
+    top = df.loc[score.nlargest(n).index].copy()
+    top["match"] = (score.loc[top.index] / sum(weights.values())).clip(0, 1)
+    return top
+
+
+@st.cache_data(show_spinner="Scoring the models on held-out cards…")
+def evaluate(_reg, _clf, low: float, high: float, n_rows: int):
+    """Scores the EXISTING models on the same held-out split used in main.py. No retraining."""
+    try:
+        from sklearn.metrics import (accuracy_score, confusion_matrix, mean_absolute_error,
+                                     mean_squared_error, r2_score)
+        from sklearn.model_selection import GroupShuffleSplit
+
+        X, y = df[FEATURES], df["market_price"]
+        _, test_idx = next(GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=42).split(X, y, groups=df["card_id"]))
+        X_test, y_test = X.iloc[test_idx], y.iloc[test_idx]
+        pred = np.maximum(np.expm1(_reg.predict(X_test)), 0)
+        y_cls = y_test.apply(lambda p: classify_price(p, low, high))
+        pred_cls = _clf.predict(X_test)
+        pick = np.random.RandomState(0).choice(len(y_test), size=min(1500, len(y_test)), replace=False)
+        return {
+            "mae": float(mean_absolute_error(y_test, pred)),
+            "rmse": float(np.sqrt(mean_squared_error(y_test, pred))),
+            "r2": float(r2_score(y_test, pred)),
+            "r2_log": float(r2_score(np.log1p(y_test), np.log1p(pred))),
+            "accuracy": float(accuracy_score(y_cls, pred_cls)),
+            "n_test": int(len(y_test)),
+            "confusion": confusion_matrix(y_cls, pred_cls, labels=TIERS).tolist(),
+            "scatter": [[float(a), float(b)] for a, b in zip(y_test.values[pick], pred[pick])],
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
+EV = evaluate(reg_model, clf_model, LOW, HIGH, len(df))
 
 
 # -----------------------------------------------------
-# HTML HELPERS
+# CHART HELPER (ink outlines on paper)
 # -----------------------------------------------------
-def kpi(label: str, value: str, sub: str = "") -> str:
-    sub_html = f'<div class="sub">{escape(sub)}</div>' if sub else ""
-    return (f'<div class="kpi"><div class="lab">{escape(label)}</div>'
-            f'<div class="val">{escape(value)}</div>{sub_html}</div>')
-
-
-def money(x: float) -> str:
-    return f"${x:,.2f}"
-
-
-def dark_chart(chart: alt.Chart, height: int = 300) -> alt.Chart:
+def ink_chart(chart, height: int = 320):
     return (chart.properties(width="container", height=height, background="transparent")
             .configure_view(strokeWidth=0)
-            .configure_axis(labelColor="#D1DCDD", titleColor="#D1DCDD", labelFontSize=12,
-                            titleFontSize=12, gridColor="rgba(148,163,184,0.15)",
-                            domainColor="rgba(148,163,184,0.3)", tickColor="rgba(148,163,184,0.3)")
-            .configure_legend(labelColor="#E8F0F0", titleColor="#D1DCDD"))
+            .configure_axis(labelColor=INK, titleColor=INK, labelFontSize=12, titleFontSize=12, titleFontWeight=700,
+                            gridColor="rgba(20,17,15,0.12)", domainColor=INK, domainWidth=2, tickColor=INK)
+            .configure_legend(labelColor=INK, titleColor=INK, labelFontSize=12, symbolStrokeColor=INK)
+            .configure_title(color=INK))
 
 
-# -----------------------------------------------------
-# SIDEBAR
-# -----------------------------------------------------
-with st.sidebar:
-    st.markdown('<div class="side-title">🎴 About the model</div>', unsafe_allow_html=True)
-    rows = [
-        ("Algorithm", "Random Forest"),
-        ("Trees per model", f"{N_TREES}"),
-        ("Input features", f"{len(FEATURE_ORDER)}"),
-        ("Encoded features", f"{N_ENCODED:,}"),
-        ("Classes", "3"),
-        ("Dataset rows", f"{len(df):,}"),
-        ("Unique cards", f"{df['card_id'].nunique():,}"),
-        ("Sets covered", f"{df['set_name'].nunique()}"),
-        ("Years covered", f"{MIN_YEAR}–{MAX_YEAR}"),
-    ]
-    st.markdown("".join(f'<div class="side-row"><span>{k}</span><b>{v}</b></div>' for k, v in rows),
-                unsafe_allow_html=True)
-
-    st.markdown('<div class="side-title" style="margin-top:1.6rem">🎯 How it works</div>',
-                unsafe_allow_html=True)
-    st.markdown(
-        '<div class="side-text">Your card is encoded exactly like the training data. A Random Forest '
-        'regressor estimates the market price in USD, and a Random Forest classifier votes for a '
-        'price tier: Budget, Mid-Range or Premium.</div>', unsafe_allow_html=True)
-
-    st.markdown(
-        f'<div class="side-text" style="margin-top:.9rem">'
-        f'<b style="color:#e2e8f0">Tier thresholds</b><br>'
-        f'🟢 Budget: up to {money(LOW)}<br>'
-        f'🟠 Mid-Range: up to {money(HIGH)}<br>'
-        f'🟣 Premium: above {money(HIGH)}</div>', unsafe_allow_html=True)
-
-    st.markdown('<div class="side-title" style="margin-top:1.6rem">🎲 Quick start</div>',
-                unsafe_allow_html=True)
-    st.button("Load a random card", on_click=load_random_card, key="btn_random")
-
+TIER_SCALE = alt.Scale(domain=TIERS, range=[MINT, YELLOW, RED])
 
 # -----------------------------------------------------
-# HERO
+# MASTHEAD + HERO
 # -----------------------------------------------------
-BALL = """
-<svg class="ball" width="150" height="150" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="50" cy="50" r="46" fill="rgba(255,255,255,.18)" stroke="rgba(255,255,255,.7)" stroke-width="4"/>
-  <path d="M4 50 A46 46 0 0 1 96 50 Z" fill="rgba(239,68,68,.55)"/>
-  <line x1="4" y1="50" x2="96" y2="50" stroke="rgba(255,255,255,.7)" stroke-width="4"/>
-  <circle cx="50" cy="50" r="13" fill="rgba(15,23,42,.55)" stroke="rgba(255,255,255,.85)" stroke-width="4"/>
-  <circle cx="50" cy="50" r="5" fill="rgba(255,255,255,.9)"/>
-</svg>
-"""
-st.markdown(
-    f'<div class="hero">{BALL}<h1>Pokémon Card Price Predictor</h1>'
-    '<p>Describe a Pokémon card and get an instant market price estimate in USD, plus a price tier: '
-    '<b>Budget</b>, <b>Mid-Range</b> or <b>Premium</b>, powered by Random Forest models.</p>'
-    '<span class="pill">⚡ Instant prediction</span>'
-    '<span class="pill">📊 Confidence breakdown</span>'
-    '<span class="pill">🔍 Similar cards</span></div>',
-    unsafe_allow_html=True,
+BALL = (
+    '<svg width="38" height="38" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">'
+    '<circle cx="50" cy="50" r="44" fill="#fff" stroke="#14110F" stroke-width="7"/>'
+    '<path d="M6 50 A44 44 0 0 1 94 50 Z" fill="#EF233C" stroke="#14110F" stroke-width="7" stroke-linejoin="round"/>'
+    '<line x1="6" y1="50" x2="94" y2="50" stroke="#14110F" stroke-width="7"/>'
+    '<circle cx="50" cy="50" r="12" fill="#fff" stroke="#14110F" stroke-width="7"/></svg>'
 )
+html(f'<div class="mast"><div class="logo">{BALL} PokéPrice Lab</div>'
+     f'<div class="tagpill">Random Forest · scikit-learn</div></div>')
 
-tab_predict, tab_insights, tab_data = st.tabs(["🎴 Predict", "📊 Market insights", "🗂️ Dataset"])
+acc_chip = f'<span class="chip">{EV["accuracy"] * 100:.0f}% tier accuracy</span>' if EV else ""
+html(f"""
+<div class="hero">
+  <div>
+    <h1>What's your card <span class="hl">worth?</span></h1>
+    <p>Pick a card, tweak the details, and two Random Forest models appraise it on the spot:
+       a market price in USD <b>and</b> a price tier.</p>
+    <span class="chip">{len(df):,} listings</span><span class="chip">{df['card_id'].nunique():,} cards</span>
+    <span class="chip">{df['set_name'].nunique()} sets</span><span class="chip">{MIN_YEAR}–{MAX_YEAR}</span>{acc_chip}
+  </div>
+  <div class="deck">
+    <div class="cd cd1"><div class="e">🌱</div><div class="t">Budget</div><div class="p">up to {money(LOW)}</div></div>
+    <div class="cd cd2"><div class="e">⚡</div><div class="t">Mid-Range</div><div class="p">up to {money(HIGH)}</div></div>
+    <div class="cd cd3"><div class="e">🔥</div><div class="t">Premium</div><div class="p">over {money(HIGH)}</div></div>
+  </div>
+</div>
+""")
+
+tab_app, tab_market, tab_vault, tab_hood = st.tabs(["🔮 Appraise", "📈 Market lab", "🗃️ Card vault", "⚙️ Under the hood"])
 
 # =====================================================
-# TAB 1 : PREDICT
+# TAB 1 : APPRAISE
 # =====================================================
-with tab_predict:
-    with st.container(border=True):
-        st.markdown('<div class="panel-title">🃏 Card details</div>', unsafe_allow_html=True)
+with tab_app:
+    left, right = st.columns([5, 6], gap="large")
 
-        c1, c2, c3 = st.columns(3)
-        with c1:
+    # ---------------- form ----------------
+    with left:
+        with panel("form_panel"):
+            html('<div class="box-h" style="margin-bottom:.4rem"><span>① Build your card</span>'
+                 '<small>the appraisal updates live</small></div>')
+            st.button("🎲 Surprise me with a random card", on_click=load_random_card, key="btn_random")
             st.selectbox("Card name", NAMES, key="f_name", on_change=on_name_change,
-                         help="Picking a name pre-fills the other fields from its latest printing.")
-        with c2:
+                         help="Picking a name pre-fills the other fields from that card's latest printing.")
             st.selectbox("Set", SETS, key="f_set", on_change=on_set_change)
-        with c3:
+            a, b = st.columns(2)
+            a.selectbox("Rarity", RARITIES, key="f_rarity")
+            b.selectbox("Variant / finish", VARIANTS, key="f_variant")
+            a, b = st.columns(2)
+            a.selectbox("Supertype", SUPERTYPES, key="f_supertype")
+            b.selectbox("Subtypes", SUBTYPES, key="f_subtypes")
+            st.selectbox("Artist", ARTISTS, key="f_artist")
             st.slider("Release year", MIN_YEAR, MAX_YEAR, key="f_year")
 
-        c4, c5, c6 = st.columns(3)
-        with c4:
-            st.selectbox("Rarity", RARITIES, key="f_rarity")
-        with c5:
-            st.selectbox("Variant / finish", VARIANTS, key="f_variant")
-        with c6:
-            st.selectbox("Supertype", SUPERTYPES, key="f_supertype")
+    card = {
+        "name": st.session_state["f_name"], "variant": st.session_state["f_variant"],
+        "rarity": st.session_state["f_rarity"], "supertype": st.session_state["f_supertype"],
+        "subtypes": st.session_state["f_subtypes"], "set_name": st.session_state["f_set"],
+        "artist": st.session_state["f_artist"], "release_year": int(st.session_state["f_year"]),
+    }
 
-        c7, c8 = st.columns(2)
-        with c7:
-            st.selectbox("Subtypes", SUBTYPES, key="f_subtypes")
-        with c8:
-            st.selectbox("Artist", ARTISTS, key="f_artist")
+    try:
+        res = run_prediction(tuple(card[f] for f in FEATURES), reg_model, clf_model)
+    except Exception as exc:  # noqa: BLE001
+        res = None
+        with right:
+            st.error(f"Prediction failed: {exc}")
 
-        go = st.button("🔮 Predict price", type="primary", key="btn_predict")
-
-    if go:
-        card = {
-            "name": st.session_state["f_name"],
-            "variant": st.session_state["f_variant"],
-            "rarity": st.session_state["f_rarity"],
-            "supertype": st.session_state["f_supertype"],
-            "subtypes": st.session_state["f_subtypes"],
-            "set_name": st.session_state["f_set"],
-            "artist": st.session_state["f_artist"],
-            "release_year": st.session_state["f_year"],
-        }
-        with st.spinner("Asking the forest..."):
-            st.session_state["result"] = run_prediction(card)
-
-    res = st.session_state.get("result")
+    # ---------------- results ----------------
     if res:
-        cat = res["category"]
-        color = CAT_COLORS[cat]
-        conf = res["probs"][cat]
-        rng = (f'<div class="range">Likely range {money(res["low"])} – {money(res["high"])}</div>'
-               if res["low"] is not None else "")
+        cat, col = res["category"], TIER_COLOR[res["category"]]
+        probs, votes = res["probs"], res["votes"]
+        price_tier = classify_price(res["price"], LOW, HIGH)
+        n_for = sum(1 for v in votes if v == cat)
 
-        st.markdown("<div style='height:.8rem'></div>", unsafe_allow_html=True)
-        left, right = st.columns([5, 6])
-
-        with left:
-            st.markdown(
-                f'<div class="result" style="background:linear-gradient(160deg,{color}59,{color}26);'
-                f'border-color:{color}80">'
-                f'<div class="emoji">{CAT_ICONS[cat]}</div>'
-                f'<div class="lab">Predicted category</div>'
-                f'<div class="cat" style="color:{color}">{cat}</div>'
-                f'<div class="price">Estimated price: {money(res["price"])}</div>{rng}'
-                f'<div class="desc">{CAT_TEXT[cat]}</div></div>',
-                unsafe_allow_html=True,
-            )
-            k1, k2 = st.columns(2)
-            k1.markdown(kpi("Confidence", f"{conf:.0%}"), unsafe_allow_html=True)
-            votes_txt = f'{res["votes"]}/{N_TREES}' if res["votes"] is not None else "n/a"
-            k2.markdown(kpi("Trees voting", votes_txt), unsafe_allow_html=True)
+        segs = "".join(
+            f'<span style="width:{probs[c] * 100:.2f}%;background:{TIER_COLOR[c]};color:{TIER_TEXT[c]}">'
+            f'{probs[c] * 100:.0f}%</span>' if probs[c] >= 0.09 else
+            f'<span style="width:{probs[c] * 100:.2f}%;background:{TIER_COLOR[c]}"></span>'
+            for c in TIERS if probs[c] > 0)
+        legend = "".join(f'<span><i style="background:{TIER_COLOR[c]}"></i>{c} {probs[c] * 100:.0f}%</span>' for c in TIERS)
+        trees_fact = f'<span class="fact">🌲 {n_for}/{len(votes)} trees agree</span>' if votes else ""
+        disagree = ""
+        if price_tier != cat:
+            disagree = (f'<div class="note">Heads up: the price model\'s estimate ({money(res["price"])}) sits in the '
+                        f'<b>{price_tier}</b> band, but the classifier votes <b>{cat}</b>. They are two separate models, '
+                        f'so this happens near a cut-off.</div>')
 
         with right:
-            bars = "".join(
-                f'<div class="prob-row"><span class="name">{c}</span>'
-                f'<div class="track"><div class="fill" style="width:{res["probs"].get(c, 0) * 100:.0f}%;'
-                f'background:{CAT_COLORS[c]}"></div></div>'
-                f'<span class="pct">{res["probs"].get(c, 0):.0%}</span></div>'
-                for c in CATEGORIES
-            )
-            st.markdown(f'<div class="card"><div class="panel-title">📊 Probability by category</div>{bars}</div>',
-                        unsafe_allow_html=True)
+            html(f"""
+            <div class="slip">
+              <div class="slip-top"><span>🧾 APPRAISAL SLIP</span><span>{esc(card['release_year'])}</span></div>
+              <div class="slip-body" style="background:linear-gradient(180deg,{col}40 0%,#ffffff 70%)">
+                <div class="slip-name">{esc(card['name'])}</div>
+                <div class="slip-sub">{esc(card['set_name'])} · {esc(card['variant'])} · {esc(card['rarity'])}</div>
+                <div class="slip-row">
+                  <div class="slip-price">{money(res['price'])}</div>
+                  <div class="stamp" style="background:{col};color:{TIER_TEXT[cat]}">{TIER_ICON[cat]} {cat.upper()}</div>
+                </div>
+                <div class="slip-facts">
+                  <span class="fact">likely {money(res['low'])} – {money(res['high'])}</span>
+                  <span class="fact">confidence {probs[cat] * 100:.0f}%</span>{trees_fact}
+                </div>
+                <div class="slip-desc">{TIER_FLAVOR[cat]}</div>
+                <div class="stack">{segs}</div>
+                <div class="legend">{legend}</div>
+                {disagree}
+              </div>
+            </div>
+            """)
 
-            st.markdown('<div class="card" style="padding-bottom:.6rem"><div class="panel-title">'
-                        '🔍 Most similar cards in the dataset</div></div>', unsafe_allow_html=True)
-            sim = res["similar"].rename(columns={
-                "name": "Card", "set_name": "Set", "variant": "Variant", "rarity": "Rarity",
-                "market_price": "Market price ($)", "price_category": "Tier"})
-            st.dataframe(sim, hide_index=True,
-                         column_order=["Card", "Set", "Market price ($)", "Tier", "Variant", "Rarity"],
-                         column_config={"Market price ($)": st.column_config.NumberColumn(format="$%.2f")})
+            # price ruler on a log scale
+            lo_l, hi_l = np.log10(0.05), np.log10(5000)
 
-        st.markdown("<div style='height:.6rem'></div>", unsafe_allow_html=True)
-        with st.expander("🧪 Processed features sent to the model (non-zero only)"):
-            st.dataframe(res["features"], hide_index=True)
+            def pos(x: float) -> float:
+                return float(np.clip((np.log10(max(x, 1e-6)) - lo_l) / (hi_l - lo_l) * 100, 0, 100))
 
-        st.markdown(f'<div class="muted" style="margin-top:.6rem">Tier cut-offs from training: Budget ≤ {money(LOW)} · '
-                    f'Mid-Range ≤ {money(HIGH)} · Premium &gt; {money(HIGH)}. The price estimate and the tier come '
-                    f'from two separate models, so they can occasionally disagree near a cut-off.</div>',
-                    unsafe_allow_html=True)
-    else:
-        st.markdown("<div class='muted' style='margin-top:1rem'>Fill in the card details above and press "
-                    "<b>Predict price</b>, or use <b>Load a random card</b> in the sidebar.</div>",
-                    unsafe_allow_html=True)
+            p1, p2 = pos(LOW), pos(HIGH)
+            pl, ph, pp = pos(res["low"]), pos(res["high"]), pos(res["price"])
+            zones = (f'<div class="zone" style="left:0;width:{p1:.2f}%;background:{MINT}"></div>'
+                     f'<div class="zone" style="left:{p1:.2f}%;width:{p2 - p1:.2f}%;background:{YELLOW}"></div>'
+                     f'<div class="zone" style="left:{p2:.2f}%;width:{100 - p2:.2f}%;background:{RED};border-right:none"></div>')
+            band = f'<div class="band" style="left:{pl:.2f}%;width:{max(ph - pl, 0.8):.2f}%"></div>'
+            ticks = "".join(f'<span style="left:{pos(v):.2f}%">{lab}</span>'
+                            for v, lab in [(0.1, "$0.10"), (1, "$1"), (10, "$10"), (100, "$100"), (1000, "$1,000")])
+            ruler = (f'<div class="ruler"><div class="zones">{zones}{band}</div>'
+                     f'<div class="mk" style="left:{pp:.2f}%"><i>{money(res["price"])}</i></div></div>'
+                     f'<div class="ticks">{ticks}</div>'
+                     f'<div class="legend"><span><i style="background:{MINT}"></i>Budget ≤ {money(LOW)}</span>'
+                     f'<span><i style="background:{YELLOW}"></i>Mid-Range ≤ {money(HIGH)}</span>'
+                     f'<span><i style="background:{RED}"></i>Premium &gt; {money(HIGH)}</span>'
+                     f'<span>▨ likely range</span></div>')
+            html(box("📏 Where it lands", ruler, "log scale"))
 
-# =====================================================
-# TAB 2 : MARKET INSIGHTS
-# =====================================================
-with tab_insights:
-    k1, k2, k3, k4 = st.columns(4)
-    k1.markdown(kpi("Cards analysed", f"{len(df):,}"), unsafe_allow_html=True)
-    k2.markdown(kpi("Median price", money(df["market_price"].median()),
-                    f'mean {money(df["market_price"].mean())}'), unsafe_allow_html=True)
-    k3.markdown(kpi("Avg. release year", f"{df['release_year'].mean():.0f}"), unsafe_allow_html=True)
-    top = df.loc[df["market_price"].idxmax()]
-    k4.markdown(kpi("Most expensive", money(top["market_price"]), str(top["name"])), unsafe_allow_html=True)
+            # forest dots
+            if votes:
+                ordered = sorted(votes, key=lambda v: TIERS.index(v) if v in TIERS else 9)
+                dots = "".join(f'<div class="dot" style="background:{TIER_COLOR.get(v, "#ccc")}"></div>' for v in ordered)
+                counts = "".join(f'<span><i style="background:{TIER_COLOR[c]}"></i>{c}: {votes.count(c)}</span>' for c in TIERS)
+                html(box("🌲 How the forest voted", f'<div class="dots">{dots}</div><div class="legend">{counts}</div>',
+                         f"1 dot = 1 of {len(votes)} trees"))
 
-    col_a, col_b = st.columns(2)
+            # comparable cards
+            sim = similar_cards(card, 4)
+            minis = ""
+            for r in sim.itertuples():
+                delta = (r.market_price / res["price"] - 1) * 100 if res["price"] > 0 else 0
+                minis += (f'<div class="mini"><span class="tg" style="background:{TIER_COLOR[r.price_category]};'
+                          f'color:{TIER_TEXT[r.price_category]}">{r.price_category}</span>'
+                          f'<b>{esc(r.name)}</b><span class="s">{esc(r.set_name)} · {esc(r.variant)}</span>'
+                          f'<div class="pr">{money(r.market_price)}</div>'
+                          f'<div class="d">{delta:+.0f}% vs your estimate · {r.match * 100:.0f}% match</div></div>')
+            html(box("🔍 Comparable cards in the vault", f'<div class="grid2">{minis}</div>', "real listings"))
 
-    # 1. Median price by rarity
-    with col_a:
-        st.markdown('<div class="chart-title">Median price by rarity</div>', unsafe_allow_html=True)
-        g = (df.groupby("rarity")["market_price"].agg(median="median", cards="size").reset_index())
-        g = g[g["cards"] >= 20].sort_values("median", ascending=False).head(15)
-        ch = (alt.Chart(g).mark_bar(cornerRadiusEnd=5, color="#14B8A6")
-              .encode(x=alt.X("median:Q", title="Median price (USD)"),
-                      y=alt.Y("rarity:N", sort="-x", title=None),
-                      tooltip=["rarity", alt.Tooltip("median:Q", format="$.2f"), "cards"]))
-        st.altair_chart(dark_chart(ch, 380), theme=None)
-
-    # 2. Median price by variant
-    with col_b:
-        st.markdown('<div class="chart-title">Median price by variant</div>', unsafe_allow_html=True)
-        g = df.groupby("variant")["market_price"].agg(median="median", cards="size").reset_index()
-        ch = (alt.Chart(g).mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
-              .encode(x=alt.X("variant:N", sort="-y", title=None, axis=alt.Axis(labelAngle=-30)),
-                      y=alt.Y("median:Q", title="Median price (USD)"),
-                      color=alt.Color("variant:N", legend=None,
-                                      scale=alt.Scale(range=[
-                                          "#14B8A6", "#38BDF8", "#0F766E",
-                                          "#5EEAD4", "#0E7490", "#99F6E4",
-                                          "#67E8F9"
-                                      ])),
-                      tooltip=["variant", alt.Tooltip("median:Q", format="$.2f"), "cards"]))
-        st.altair_chart(dark_chart(ch, 380), theme=None)
-
-    col_c, col_d = st.columns(2)
-
-    # 3. Median price by release year
-    with col_c:
-        st.markdown('<div class="chart-title">Median price by release year</div>', unsafe_allow_html=True)
-        g = df.groupby("release_year")["market_price"].median().reset_index(name="median")
-        base = alt.Chart(g).encode(x=alt.X("release_year:O", title="Release year"),
-                                   y=alt.Y("median:Q", title="Median price (USD)"),
-                                   tooltip=["release_year", alt.Tooltip("median:Q", format="$.2f")])
-        ch = base.mark_area(opacity=.25, color="#14B8A6") + base.mark_line(color="#14B8A6", point=True)
-        st.altair_chart(dark_chart(ch, 320), theme=None)
-
-    # 4. Tier mix by supertype
-    with col_d:
-        st.markdown('<div class="chart-title">Price tier mix by supertype</div>', unsafe_allow_html=True)
-        g = df.groupby(["supertype", "price_category"]).size().reset_index(name="cards")
-        ch = (alt.Chart(g).mark_bar()
-              .encode(x=alt.X("supertype:N", title=None, axis=alt.Axis(labelAngle=0)),
-                      y=alt.Y("cards:Q", stack="normalize", title="Share of cards", axis=alt.Axis(format="%")),
-                      color=alt.Color("price_category:N", title="Tier",
-                                      scale=alt.Scale(
-                                          domain=CATEGORIES,
-                                          range=[CAT_COLORS[c] for c in CATEGORIES]
-                                      )),
-                      tooltip=["supertype", "price_category", "cards"]))
-        st.altair_chart(dark_chart(ch, 320), theme=None)
-
-    st.markdown('<div class="chart-title">Top 10 most expensive listings</div>', unsafe_allow_html=True)
-    top10 = (df.nlargest(10, "market_price")[["name", "set_name", "variant", "rarity", "release_year", "market_price"]]
-             .rename(columns={"name": "Card", "set_name": "Set", "variant": "Variant", "rarity": "Rarity",
-                              "release_year": "Year", "market_price": "Market price ($)"}))
-    st.dataframe(top10, hide_index=True,
-                 column_config={"Year": st.column_config.NumberColumn(format="%d"),
-                                "Market price ($)": st.column_config.NumberColumn(format="$%.2f")})
+            with st.expander("🧪 Processed features sent to the model (non-zero only)"):
+                st.dataframe(res["features"], hide_index=True)
 
 # =====================================================
-# TAB 3 : DATASET
+# TAB 2 : MARKET LAB
 # =====================================================
-with tab_data:
-    f1, f2, f3, f4 = st.columns([1.1, 1.1, 1, 1.1])
-    with f1:
-        sel_rarity = st.multiselect("Rarity", RARITIES, placeholder="Choose options")
-    with f2:
-        sel_cat = st.multiselect("Price category", CATEGORIES, placeholder="Choose options")
-    with f3:
-        sel_sup = st.multiselect("Supertype", SUPERTYPES, placeholder="Choose options")
-    with f4:
-        yr = st.slider("Release year", MIN_YEAR, MAX_YEAR, (MIN_YEAR, MAX_YEAR), key="ds_year")
+with tab_market:
+    top_row = df.loc[df["market_price"].idxmax()]
+    kp = st.columns(4)
+    kpis = [("Listings analysed", f"{len(df):,}", f"{df['card_id'].nunique():,} unique cards", YELLOW),
+            ("Median price", money(df["market_price"].median()), f"mean {money(df['market_price'].mean())}", "#fff"),
+            ("Sets covered", f"{df['set_name'].nunique()}", f"{MIN_YEAR}–{MAX_YEAR}", MINT),
+            ("Priciest listing", money(top_row["market_price"]), str(top_row["name"]), "#BFD0FF")]
+    for c, (lab, val, sub, bg) in zip(kp, kpis):
+        with c:
+            html(f'<div class="kpi" style="background:{bg}"><div class="l">{esc(lab)}</div>'
+                 f'<div class="v">{esc(val)}</div><div class="s">{esc(sub)}</div></div>')
 
-    search = st.text_input("Search card name", placeholder="e.g. Pikachu")
+    # ---- rarity ladder + variants
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        html('<div class="sec">Price ladder by rarity</div><div class="sec-s">Bar = middle 50% of listings, dot = median.</div>')
+        g = df.groupby("rarity")["market_price"].agg(
+            q25=lambda s: s.quantile(0.25), med="median", q75=lambda s: s.quantile(0.75), n="size").reset_index()
+        g = g[g["n"] >= 20].sort_values("med", ascending=False).head(14)
+        base = alt.Chart(g).encode(y=alt.Y("rarity:N", sort=alt.EncodingSortField(field="med", order="descending"), title=None))
+        rule = base.mark_rule(strokeWidth=7, color=INK, strokeCap="round").encode(
+            x=alt.X("q25:Q", scale=alt.Scale(type="log"), title="Price (USD, log scale)"), x2="q75:Q")
+        dot = base.mark_circle(size=190, color=RED, opacity=1, stroke=INK, strokeWidth=2.5).encode(
+            x=alt.X("med:Q", scale=alt.Scale(type="log")),
+            tooltip=[alt.Tooltip("rarity:N", title="Rarity"), alt.Tooltip("med:Q", title="Median", format="$,.2f"),
+                     alt.Tooltip("q25:Q", title="25th pct", format="$,.2f"), alt.Tooltip("q75:Q", title="75th pct", format="$,.2f"),
+                     alt.Tooltip("n:Q", title="Listings")])
+        st.altair_chart(ink_chart(rule + dot, 400), theme=None)
+    with c2:
+        html('<div class="sec">Does the finish matter?</div><div class="sec-s">Median price by variant.</div>')
+        g = df.groupby("variant")["market_price"].agg(med="median", n="size").reset_index()
+        ch = alt.Chart(g).mark_bar(color=BLUE, stroke=INK, strokeWidth=2.5, cornerRadiusEnd=6).encode(
+            y=alt.Y("variant:N", sort="-x", title=None), x=alt.X("med:Q", title="Median price (USD)"),
+            tooltip=[alt.Tooltip("variant:N", title="Variant"), alt.Tooltip("med:Q", title="Median", format="$,.2f"),
+                     alt.Tooltip("n:Q", title="Listings")])
+        st.altair_chart(ink_chart(ch, 400), theme=None)
+
+    # ---- time
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        html('<div class="sec">Price by release year</div><div class="sec-s">Line = median, shaded band = middle 50%.</div>')
+        yr = df.groupby("release_year")["market_price"].agg(
+            q25=lambda s: s.quantile(0.25), med="median", q75=lambda s: s.quantile(0.75)).reset_index()
+        band_c = alt.Chart(yr).mark_area(opacity=0.35, color=BLUE).encode(
+            x=alt.X("release_year:Q", title="Release year", axis=alt.Axis(format="d")),
+            y=alt.Y("q25:Q", scale=alt.Scale(type="log"), title="Price (USD, log scale)"), y2="q75:Q")
+        line_c = alt.Chart(yr).mark_line(
+            color=INK, strokeWidth=3, point=alt.OverlayMarkDef(filled=True, fill=YELLOW, stroke=INK, strokeWidth=2, size=80)).encode(
+            x="release_year:Q", y=alt.Y("med:Q", scale=alt.Scale(type="log")),
+            tooltip=[alt.Tooltip("release_year:Q", title="Year", format="d"), alt.Tooltip("med:Q", title="Median", format="$,.2f")])
+        st.altair_chart(ink_chart(band_c + line_c, 330), theme=None)
+    with c2:
+        html('<div class="sec">Tier mix by era</div><div class="sec-s">Share of listings in each tier.</div>')
+        tmp = df.copy()
+        start_y = (tmp["release_year"] // 5 * 5).astype(int)
+        tmp["era"] = start_y.astype(str) + "–" + (start_y + 4).astype(str).str[-2:]
+        g = tmp.groupby(["era", "price_category"]).size().reset_index(name="n")
+        ch = alt.Chart(g).mark_bar(stroke=INK, strokeWidth=2).encode(
+            x=alt.X("era:N", title=None, axis=alt.Axis(labelAngle=0)),
+            y=alt.Y("n:Q", stack="normalize", title="Share of listings", axis=alt.Axis(format="%")),
+            color=alt.Color("price_category:N", title="Tier", scale=TIER_SCALE, sort=TIERS),
+            tooltip=[alt.Tooltip("era:N", title="Era"), alt.Tooltip("price_category:N", title="Tier"), alt.Tooltip("n:Q", title="Listings")])
+        st.altair_chart(ink_chart(ch, 330), theme=None)
+
+    # ---- sets + heatmap
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        html('<div class="sec">Priciest sets</div><div class="sec-s">Median price, sets with 30+ listings.</div>')
+        g = df.groupby("set_name")["market_price"].agg(med="median", n="size").reset_index()
+        g = g[g["n"] >= 30].nlargest(12, "med")
+        ch = alt.Chart(g).mark_bar(color=YELLOW, stroke=INK, strokeWidth=2.5, cornerRadiusEnd=6).encode(
+            y=alt.Y("set_name:N", sort="-x", title=None), x=alt.X("med:Q", title="Median price (USD)"),
+            tooltip=[alt.Tooltip("set_name:N", title="Set"), alt.Tooltip("med:Q", title="Median", format="$,.2f"),
+                     alt.Tooltip("n:Q", title="Listings")])
+        st.altair_chart(ink_chart(ch, 400), theme=None)
+    with c2:
+        html('<div class="sec">Rarity × finish heatmap</div><div class="sec-s">Median price for the most common combinations.</div>')
+        top_r = df["rarity"].value_counts().head(8).index.tolist()
+        top_v = df["variant"].value_counts().head(5).index.tolist()
+        g = (df[df["rarity"].isin(top_r) & df["variant"].isin(top_v)]
+             .groupby(["rarity", "variant"])["market_price"].agg(med="median", n="size").reset_index())
+        g = g[g["n"] >= 5]
+        hb = alt.Chart(g).encode(x=alt.X("variant:N", title=None, axis=alt.Axis(labelAngle=-25)),
+                                 y=alt.Y("rarity:N", title=None))
+        heat = hb.mark_rect(stroke="#FFF8E7", strokeWidth=3, cornerRadius=6).encode(
+            color=alt.Color("med:Q", scale=alt.Scale(type="log", range=["#FFF1B8", RED]), legend=None),
+            tooltip=[alt.Tooltip("rarity:N"), alt.Tooltip("variant:N"), alt.Tooltip("med:Q", title="Median", format="$,.2f"),
+                     alt.Tooltip("n:Q", title="Listings")])
+        txt = hb.mark_text(fontSize=12, fontWeight="bold").encode(
+            text=alt.Text("med:Q", format="$.2f"),
+            color=alt.condition(alt.datum["med"] > 25, alt.value("white"), alt.value(INK)))
+        st.altair_chart(ink_chart(heat + txt, 400), theme=None)
+
+    # ---- leaderboard
+    html('<div class="sec">Top 10 most expensive listings</div>')
+    rows = ""
+    for i, r in enumerate(df.nlargest(10, "market_price").itertuples(), 1):
+        rows += (f'<div class="lb"><div class="rk">{i}</div><div class="n"><b>{esc(r.name)}</b>'
+                 f'<span>{esc(r.set_name)} · {esc(r.variant)} · {esc(r.rarity)} · {r.release_year}</span></div>'
+                 f'<div class="v">{money(r.market_price)}</div></div>')
+    html(f'<div class="box" style="padding:.4rem 1.3rem">{rows}</div>')
+
+# =====================================================
+# TAB 3 : CARD VAULT
+# =====================================================
+with tab_vault:
+    html('<div class="sec" style="margin-top:.8rem">Browse the dataset</div>'
+         '<div class="sec-s">Every listing the models learned from. Filter, sort and download.</div>')
+    f1, f2, f3 = st.columns(3)
+    q = f1.text_input("Search card name", placeholder="e.g. Pikachu", key="v_q")
+    sel_set = f2.multiselect("Set", SETS, placeholder="All sets", key="v_set")
+    sel_tier = f3.multiselect("Price tier", TIERS, placeholder="All tiers", key="v_tier")
+    g1, g2, g3 = st.columns(3)
+    sel_rar = g1.multiselect("Rarity", RARITIES, placeholder="All rarities", key="v_rar")
+    yrs = g2.slider("Release year", MIN_YEAR, MAX_YEAR, (MIN_YEAR, MAX_YEAR), key="v_year")
+    sort_by = g3.selectbox("Sort by", ["Price: high to low", "Price: low to high", "Name: A to Z", "Newest first"], key="v_sort")
 
     view = df
-    if sel_rarity:
-        view = view[view["rarity"].isin(sel_rarity)]
-    if sel_cat:
-        view = view[view["price_category"].isin(sel_cat)]
-    if sel_sup:
-        view = view[view["supertype"].isin(sel_sup)]
-    view = view[view["release_year"].between(yr[0], yr[1])]
-    if search.strip():
-        view = view[view["name"].str.contains(search.strip(), case=False, na=False, regex=False)]
+    if q.strip():
+        view = view[view["name"].str.contains(q.strip(), case=False, na=False, regex=False)]
+    if sel_set:
+        view = view[view["set_name"].isin(sel_set)]
+    if sel_tier:
+        view = view[view["price_category"].isin(sel_tier)]
+    if sel_rar:
+        view = view[view["rarity"].isin(sel_rar)]
+    view = view[view["release_year"].between(yrs[0], yrs[1])]
+    view = {"Price: high to low": lambda d: d.sort_values("market_price", ascending=False),
+            "Price: low to high": lambda d: d.sort_values("market_price"),
+            "Name: A to Z": lambda d: d.sort_values("name"),
+            "Newest first": lambda d: d.sort_values("release_date", ascending=False)}[sort_by](view)
 
-    st.markdown(f'<div class="muted" style="margin:.4rem 0 .6rem">Showing {len(view):,} of {len(df):,} cards</div>',
-                unsafe_allow_html=True)
+    html(f'<div class="fact" style="display:inline-block;margin:.4rem 0 .6rem">Showing {len(view):,} of {len(df):,} listings</div>')
     cols = ["name", "set_name", "variant", "rarity", "supertype", "subtypes", "artist",
             "release_year", "market_price", "price_category"]
-    st.dataframe(view[cols], hide_index=True, height=480,
+    shown = view[cols].reset_index(drop=True)
+    st.dataframe(shown, hide_index=True, height=480,
                  column_config={"release_year": st.column_config.NumberColumn("release_year", format="%d"),
                                 "market_price": st.column_config.NumberColumn("market_price", format="$%.2f")})
+    st.download_button("⬇️ Download these rows as CSV", shown.to_csv(index=False).encode("utf-8"),
+                       file_name="pokemon_cards_filtered.csv", mime="text/csv", key="v_dl")
 
-# -----------------------------------------------------
-# FOOTER
-# -----------------------------------------------------
-st.markdown('<div class="footer">Built with Streamlit · Random Forest regression + classification · '
-            'Predictions are estimates based on the training dataset, not a valuation.</div>',
-            unsafe_allow_html=True)
+# =====================================================
+# TAB 4 : UNDER THE HOOD
+# =====================================================
+with tab_hood:
+    html("""
+    <div class="sec" style="margin-top:.8rem">How an appraisal works</div>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><b>Encode</b><span class="t">Your 8 card details are turned into numbers exactly the way the training data was
+        (one-hot encoding, rare values grouped, year as a number).</span></div>
+      <div class="step"><div class="n">2</div><b>Price</b><span class="t">A Random Forest regressor averages the guesses of its trees to estimate the market
+        price in USD. The spread of those guesses gives the likely range.</span></div>
+      <div class="step"><div class="n">3</div><b>Tier</b><span class="t">A second Random Forest classifier votes Budget, Mid-Range or Premium. The share of
+        votes is the confidence.</span></div>
+    </div>
+    """)
+
+    c1, c2 = st.columns(2, gap="large")
+    reg_f, clf_f = reg_model.named_steps["model"], clf_model.named_steps["model"]
+    with c1:
+        rows = [("Algorithm", "Random Forest (scikit-learn)"),
+                ("Regression model", f"{N_TREES} trees · max depth {getattr(reg_f, 'max_depth', '–')}"),
+                ("Classification model", f"{int(getattr(clf_f, 'n_estimators', 0))} trees · balanced class weights"),
+                ("Input features", ", ".join(meta.get("features", FEATURES))),
+                ("Encoded columns", f"{N_ENCODED:,}"),
+                ("Dataset", f"{len(df):,} listings · {df['card_id'].nunique():,} cards"),
+                ("Split used in training", "80 / 20, grouped by card id")]
+        html(box("🧬 Model card", "".join(f'<div class="fr"><span>{k}</span><b>{esc(v)}</b></div>' for k, v in rows)))
+    with c2:
+        rows = [("🌱 Budget", f"up to {money(LOW)}"), ("⚡ Mid-Range", f"{money(LOW)} to {money(HIGH)}"),
+                ("🔥 Premium", f"above {money(HIGH)}"), ("How cut-offs were set", "33rd / 67th percentile of training prices")]
+        html(box("🏷️ Price tiers", "".join(f'<div class="fr"><span>{k}</span><b>{esc(v)}</b></div>' for k, v in rows)))
+        html('<div class="note" style="margin-top:0">The price and the tier come from two separate models, '
+             'so near a cut-off they can occasionally disagree. Predictions are estimates, not a valuation.</div>')
+
+    if EV:
+        html('<div class="sec">Scorecard on unseen cards</div>'
+             f'<div class="sec-s">The saved models, scored on the {EV["n_test"]:,} held-out listings from your original 80/20 split (no retraining).</div>')
+        m = st.columns(4)
+        tiles = [("Tier accuracy", f"{EV['accuracy'] * 100:.1f}%", MINT), ("Price MAE", money(EV["mae"]), YELLOW),
+                 ("R² (log price)", f"{EV['r2_log']:.2f}", "#BFD0FF"), ("R² (USD)", f"{EV['r2']:.2f}", "#fff")]
+        for c, (lab, val, bg) in zip(m, tiles):
+            with c:
+                html(f'<div class="kpi" style="background:{bg}"><div class="l">{lab}</div><div class="v">{val}</div></div>')
+        html(f'<div class="sec-s" style="margin-top:.6rem">RMSE is {money(EV["rmse"])}. R² in USD is pulled down by a handful of '
+             f'very expensive cards; on a log scale (how the model was trained) the fit is much stronger.</div>')
+
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            html('<div class="sec">Actual vs predicted price</div><div class="sec-s">Dashed line = perfect prediction.</div>')
+            sc = pd.DataFrame(EV["scatter"], columns=["actual", "predicted"])
+            sc = sc[(sc["actual"] > 0) & (sc["predicted"] > 0)]
+            ref = pd.DataFrame({"v": [max(float(sc["actual"].min()), 0.02), float(sc["actual"].max())]})
+            pts = alt.Chart(sc).mark_circle(size=40, opacity=0.55, color=BLUE, stroke=INK, strokeWidth=0.6).encode(
+                x=alt.X("actual:Q", scale=alt.Scale(type="log"), title="Actual (USD, log)"),
+                y=alt.Y("predicted:Q", scale=alt.Scale(type="log"), title="Predicted (USD, log)"),
+                tooltip=[alt.Tooltip("actual:Q", format="$,.2f"), alt.Tooltip("predicted:Q", format="$,.2f")])
+            ln = alt.Chart(ref).mark_line(color=RED, strokeDash=[7, 5], strokeWidth=3).encode(
+                x=alt.X("v:Q", scale=alt.Scale(type="log")), y=alt.Y("v:Q", scale=alt.Scale(type="log")))
+            st.altair_chart(ink_chart(pts + ln, 360), theme=None)
+        with c2:
+            html('<div class="sec">Confusion matrix</div><div class="sec-s">Rows = actual tier, columns = predicted tier.</div>')
+            cm = pd.DataFrame(EV["confusion"], index=TIERS, columns=TIERS)
+            long = cm.reset_index().melt(id_vars="index", var_name="Predicted", value_name="count").rename(columns={"index": "Actual"})
+            hb = alt.Chart(long).encode(x=alt.X("Predicted:N", sort=TIERS, axis=alt.Axis(labelAngle=0)),
+                                        y=alt.Y("Actual:N", sort=TIERS))
+            heat = hb.mark_rect(stroke="#FFF8E7", strokeWidth=3, cornerRadius=8).encode(
+                color=alt.Color("count:Q", scale=alt.Scale(range=["#FFF1B8", BLUE]), legend=None))
+            txt = hb.mark_text(fontSize=18, fontWeight="bold").encode(
+                text="count:Q", color=alt.condition(alt.datum["count"] > 900, alt.value("white"), alt.value(INK)))
+            st.altair_chart(ink_chart(heat + txt, 360), theme=None)
+
+html('<div class="foot">PokéPrice Lab · Random Forest regression + classification · '
+     'Predictions are estimates based on the training dataset, not a valuation.</div>')

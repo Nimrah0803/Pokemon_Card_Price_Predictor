@@ -32,9 +32,19 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).parent
-REG_PATH = BASE_DIR / "models" / "pokemon_regression_model.pkl"
-CLF_PATH = BASE_DIR / "models" / "pokemon_classification_model.pkl"
-META_PATH = BASE_DIR / "models" / "model_metadata.pkl"
+
+
+def find_file(name: str, subdir: str) -> Path:
+    """Works whether files sit in a subfolder (models/, data/) or flat next to app.py."""
+    for cand in (BASE_DIR / subdir / name, BASE_DIR / name):
+        if cand.exists():
+            return cand
+    return BASE_DIR / subdir / name  # not found: the error message will show this path
+
+
+REG_PATH = find_file("pokemon_regression_model.pkl", "models")
+CLF_PATH = find_file("pokemon_classification_model.pkl", "models")
+META_PATH = find_file("model_metadata.pkl", "models")
 
 TIERS = ["Budget", "Mid-Range", "Premium"]
 FEATURES = ["name", "variant", "rarity", "supertype", "subtypes", "set_name", "artist", "release_year"]
@@ -253,9 +263,9 @@ def load_models():
 
 @st.cache_data(show_spinner="Loading the card dataset…")
 def load_data(low: float, high: float) -> pd.DataFrame:
-    files = sorted(glob.glob(str(BASE_DIR / "data" / "*.csv")))
+    files = sorted(glob.glob(str(BASE_DIR / "data" / "*.csv"))) or sorted(glob.glob(str(BASE_DIR / "*.csv")))
     if not files:
-        raise FileNotFoundError("No .csv file found in the data/ folder")
+        raise FileNotFoundError("No .csv file found (looked in data/ and next to app.py)")
     df = pd.read_csv(files[-1]).drop_duplicates()  # same cleaning steps as main.py
     df["market_price"] = pd.to_numeric(df["market_price"], errors="coerce")
     df = df.dropna(subset=["market_price"])
@@ -274,8 +284,8 @@ try:
     reg_model, clf_model, meta = load_models()
 except Exception as exc:  # noqa: BLE001
     st.error(f"Could not load the model files: {exc}")
-    st.info("Check that the `models/` folder sits next to app.py, and that scikit-learn is the same "
-            "version you used to train the models.")
+    st.info("Check that the three .pkl files are in the repo (in `models/` or next to app.py), and that "
+            "scikit-learn is the same version you used to train the models.")
     st.stop()
 
 LOW, HIGH = float(meta["low_threshold"]), float(meta["high_threshold"])
@@ -283,7 +293,7 @@ try:
     df = load_data(LOW, HIGH)
 except Exception as exc:  # noqa: BLE001
     st.error(f"Could not load the dataset: {exc}")
-    st.info("Check that the `data/` folder (with the CSV) sits next to app.py.")
+    st.info("Check that the dataset .csv is in the repo (in `data/` or next to app.py).")
     st.stop()
 
 N_TREES = int(getattr(reg_model.named_steps["model"], "n_estimators", 0))

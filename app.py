@@ -1,5 +1,5 @@
 # =====================================================
-# POKÉPRICE LAB  -  Pokémon Card Price Predictor (Streamlit)
+# POKÉMON CARD PRICE PREDICTOR  (Streamlit)
 #
 # Uses your EXISTING, already-trained files (nothing is retrained):
 #   models/pokemon_regression_model.pkl      -> price in USD
@@ -25,7 +25,7 @@ import streamlit as st
 # PAGE CONFIG
 # -----------------------------------------------------
 st.set_page_config(
-    page_title="PokéPrice Lab",
+    page_title="Pokémon Card Price Predictor",
     page_icon="🎴",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -468,7 +468,7 @@ BALL = (
     '<line x1="6" y1="50" x2="94" y2="50" stroke="#14110F" stroke-width="7"/>'
     '<circle cx="50" cy="50" r="12" fill="#fff" stroke="#14110F" stroke-width="7"/></svg>'
 )
-html(f'<div class="mast"><div class="logo">{BALL} PokéPrice Lab</div>'
+html(f'<div class="mast"><div class="logo">{BALL} Pokémon Card Price Predictor</div>'
      f'<div class="tagpill">Random Forest · scikit-learn</div></div>')
 
 acc_chip = f'<span class="chip">{EV["accuracy"] * 100:.0f}% tier accuracy</span>' if EV else ""
@@ -834,5 +834,5 @@ with tab_hood:
                 text="count:Q", color=alt.condition(alt.datum["count"] > 900, alt.value("white"), alt.value(INK)))
             st.altair_chart(ink_chart(heat + txt, 360), theme=None)
 
-html('<div class="foot">PokéPrice Lab · Random Forest regression + classification · '
+html('<div class="foot">Pokémon Card Price Predictor · Random Forest regression + classification · '
      'Predictions are estimates based on the training dataset, not a valuation.</div>')

@@ -1,9 +1,17 @@
 [theme]
-base = "dark"
-primaryColor = "#14B8A6"
-backgroundColor = "#080B0E"
-secondaryBackgroundColor = "#121B1D"
-textColor = "#FFFFFF"
+base = "light"
+primaryColor = "#2B59FF"
+backgroundColor = "#FFF8E7"
+secondaryBackgroundColor = "#FFEFC0"
+textColor = "#14110F"
+font = "sans serif"
+# The next three need a recent Streamlit; older versions ignore them (with a harmless warning).
+borderColor = "#14110F"
+showWidgetBorder = true
+baseRadius = "medium"
+
+[server]
+headless = true
 
 [browser]
 gatherUsageStats = false
